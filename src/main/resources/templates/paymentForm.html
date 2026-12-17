@@ -65,6 +65,7 @@
                         <strong>Status:</strong>
                         <span th:text="${response.status}" th:classappend="${response.status=='SUCCESS'?'text-success':'text-danger'}"></span>
                     </li>
+                    <li class="list-group-item" th:if="${response.errorCode}"><strong>Error code:</strong> <span th:text="${response.errorCode}"></span></li>
                     <li class="list-group-item"><strong>Transaction ID:</strong> <span th:text="${response.transactionId}"></span></li>
                     <li class="list-group-item"><strong>Client Reference:</strong> <span th:text="${response.clientReference}"></span></li>
                     <li class="list-group-item"><strong>Message:</strong> <span th:text="${response.message}"></span></li>
