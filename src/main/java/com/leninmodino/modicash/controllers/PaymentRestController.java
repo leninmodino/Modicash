@@ -1,16 +1,21 @@
 package com.leninmodino.modicash.controllers;
 
+import com.leninmodino.modicash.domain.PaymentError;
 import com.leninmodino.modicash.dtos.PaymentRequestDTO;
-import com.leninmodino.modicash.dtos.PaymentResponseDTO;
 import com.leninmodino.modicash.dtos.PaymentResponseApiDTO;
+import com.leninmodino.modicash.dtos.PaymentResponseDTO;
 import com.leninmodino.modicash.services.PaymentService;
-import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping("/api/")
+@RequestMapping("/api")
 public class PaymentRestController {
 
     private final PaymentService paymentService;
@@ -20,25 +25,18 @@ public class PaymentRestController {
     }
 
     @PostMapping("/p2p-payment")
-    public ResponseEntity<PaymentResponseApiDTO> processPayment(@Valid @RequestBody PaymentRequestDTO request) {
+    public ResponseEntity<PaymentResponseApiDTO> processPayment(@RequestBody PaymentRequestDTO request) {
         PaymentResponseDTO response = paymentService.processPayment(request);
+        HttpStatus status = response.isSuccess()
+                ? HttpStatus.OK
+                : PaymentError.valueOf(response.errorCode()).httpStatus();
+        return ResponseEntity.status(status).body(response.toApiResponse());
+    }
 
-        HttpStatus status;
-        switch (response.errorCode() != null ? response.errorCode() : "") {
-            case "ERR001", "ERR002", "ERR003", "ERR004" -> status = HttpStatus.BAD_REQUEST;
-            case "ERR005" -> status = HttpStatus.PAYMENT_REQUIRED;
-            case "ERR006" -> status = HttpStatus.INTERNAL_SERVER_ERROR;
-            default -> status = HttpStatus.OK;
-        }
-
-        // Map to API DTO (exclude clientReference)
-        PaymentResponseApiDTO apiResponse = new PaymentResponseApiDTO(
-                response.status(),
-                response.errorCode(),
-                response.transactionId(),
-                response.message()
-        );
-
-        return new ResponseEntity<>(apiResponse, status);
+    /** A body that is not valid JSON, or has a field of the wrong type, is answered with ERR001 too. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<PaymentResponseApiDTO> handleUnreadableBody() {
+        PaymentResponseDTO response = PaymentResponseDTO.failure(PaymentError.ERR001, null);
+        return ResponseEntity.status(PaymentError.ERR001.httpStatus()).body(response.toApiResponse());
     }
 }
