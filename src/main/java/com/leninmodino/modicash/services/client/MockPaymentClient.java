@@ -1,103 +1,67 @@
 package com.leninmodino.modicash.services.client;
 
+import com.leninmodino.modicash.domain.PaymentError;
 import com.leninmodino.modicash.dtos.PaymentRequestDTO;
 import com.leninmodino.modicash.dtos.PaymentResponseDTO;
-import lombok.extern.slf4j.Slf4j;
+import com.leninmodino.modicash.services.validation.PaymentValidator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-@Slf4j
+import java.util.Locale;
+import java.util.Optional;
+import java.util.UUID;
+
+/**
+ * Stands in for an external payment processor: validates the request,
+ * then either fails it with an error code or approves it with a transaction ID.
+ */
 @Component
 public class MockPaymentClient {
 
-    /**
-     * Simulates sending a P2P payment request.
-     * Handles validation errors (ERR001–ERR005) and internal errors (ERR006),
-     * returning a structured PaymentResponseDTO.
-     *
-     * @param request The payment request details
-     * @return PaymentResponseDTO with status, error code, transaction ID, client reference, and message
-     */
+    /** Sending this as the payment reference simulates a processor failure (ERR006). */
+    public static final String SIMULATED_FAILURE_REFERENCE = "Trigger ERR006";
+
+    private static final Logger log = LoggerFactory.getLogger(MockPaymentClient.class);
+
+    private final PaymentValidator validator;
+
+    public MockPaymentClient(PaymentValidator validator) {
+        this.validator = validator;
+    }
+
     public PaymentResponseDTO sendPayment(PaymentRequestDTO request) {
         String clientRef = request.clientReference();
+        log.info("Processing payment: clientReference={}, sender={}, receiver={}, amount={} {}",
+                clientRef, mask(request.senderAccountNumber()), mask(request.receiverAccountNumber()),
+                request.amount(), request.currency());
 
-        // Log incoming request
-        log.info("Processing payment request: clientReference={}, sender={}, receiver={}, amount={}, currency={}, reference={}",
-                clientRef, request.senderAccountNumber(), request.receiverAccountNumber(), request.amount(), request.currency(), request.reference());
-
-        // -------------------------
-        // ERR001: Missing required fields
-        // -------------------------
-        if (request.clientReference() == null || request.clientReference().isBlank() ||
-                request.senderAccountNumber() == null || request.senderAccountNumber().isBlank() ||
-                request.receiverAccountNumber() == null || request.receiverAccountNumber().isBlank() ||
-                request.currency() == null || request.currency().isBlank() ||
-                request.reference() == null || request.reference().isBlank()) {
-            log.warn("Payment failed: Missing required field, clientReference={}", clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR001", null, clientRef, "Missing required field");
+        Optional<PaymentError> error = validator.validate(request);
+        if (error.isPresent()) {
+            log.warn("Payment rejected: {} ({}), clientReference={}",
+                    error.get(), error.get().message(), clientRef);
+            return PaymentResponseDTO.failure(error.get(), clientRef);
         }
 
-        // -------------------------
-        // ERR002: Invalid account numbers
-        // -------------------------
-        if (!request.senderAccountNumber().matches("\\d{10,}")) {
-            log.warn("Payment failed: Invalid sender account number format, clientReference={}", clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR002", null, clientRef, "Invalid sender account number format");
-        }
-        if (!request.receiverAccountNumber().matches("\\d{10,}")) {
-            log.warn("Payment failed: Invalid receiver account number format, clientReference={}", clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR002", null, clientRef, "Invalid receiver account number format");
+        if (SIMULATED_FAILURE_REFERENCE.equals(request.reference())) {
+            log.error("Payment failed: simulated processor error, clientReference={}", clientRef);
+            return PaymentResponseDTO.failure(PaymentError.ERR006, clientRef);
         }
 
-        // -------------------------
-        // ERR003: Invalid currency
-        // -------------------------
-        if (!"NAD".equals(request.currency())) {
-            log.warn("Payment failed: Invalid currency {}, clientReference={}", request.currency(), clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR003", null, clientRef, "Invalid currency");
+        String transactionId = newTransactionId();
+        log.info("Payment successful: transactionId={}, clientReference={}", transactionId, clientRef);
+        return PaymentResponseDTO.success(transactionId, clientRef);
+    }
+
+    private static String newTransactionId() {
+        return "TXN-" + UUID.randomUUID().toString().replace("-", "").substring(0, 12).toUpperCase(Locale.ROOT);
+    }
+
+    /** Keeps account numbers out of the logs: only the last four digits are shown. */
+    static String mask(String accountNumber) {
+        if (accountNumber == null || accountNumber.length() <= 4) {
+            return "****";
         }
-
-        // -------------------------
-        // ERR004: Invalid amount
-        // -------------------------
-        if (request.amount() <= 0) {
-            log.warn("Payment failed: Invalid amount {}, clientReference={}", request.amount(), clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR004", null, clientRef, "Invalid amount");
-        }
-
-        // -------------------------
-        // ERR005: Amount exceeds limit
-        // -------------------------
-        if (request.amount() > 1000) {
-            log.warn("Payment failed: Amount exceeds limit, amount={}, clientReference={}", request.amount(), clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR005", null, clientRef, "Insufficient funds");
-        }
-
-        // -------------------------
-        // ERR006: Simulated internal error
-        // -------------------------
-        if ("Trigger ERR006".equals(request.reference())) {
-            log.error("Payment failed: Triggered ERR006 for internal processing error, clientReference={}", clientRef);
-            return new PaymentResponseDTO("FAILED", "ERR006", null, clientRef, "Internal processing error");
-        }
-
-        // -------------------------
-        // SUCCESS: Generate transaction
-        // -------------------------
-        try {
-            String txnId = "TXN" + System.currentTimeMillis();
-
-            log.info("Payment successful: transactionId={}, clientReference={}", txnId, clientRef);
-
-            return new PaymentResponseDTO(
-                    "SUCCESS",
-                    null,
-                    txnId,
-                    clientRef,
-                    "Payment processed successfully"
-            );
-        } catch (Exception e) {
-            log.error("Payment failed: Internal processing exception, clientReference={}, error={}", clientRef, e.getMessage(), e);
-            return new PaymentResponseDTO("FAILED", "ERR006", null, clientRef, "Internal processing error");
-        }
+        return "*".repeat(accountNumber.length() - 4) + accountNumber.substring(accountNumber.length() - 4);
     }
 }
